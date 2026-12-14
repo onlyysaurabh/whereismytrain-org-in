@@ -1,0 +1,27 @@
+# Never commit real API keys / tokens
+.env
+.env.*
+*.env
+*.local
+*.key
+*.pem
+*.token
+secret*
+credentials*
+
+# Keyed research results (may contain keys / live data)
+keyed-research/
+
+# Raw probe captures (regenerable; see scripts/)
+.probe_wmt/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+~*
+*.apk
+*.har
