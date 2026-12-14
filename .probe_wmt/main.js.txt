@@ -1,0 +1,364 @@
+
+// Keep track of active view
+var activeTabName = "search";
+
+// Dark mode toggle removed - matching original Next.js UI
+
+function switchTab(tab) {
+    activeTabName = tab;
+    document.getElementById('tab-btn-search').className = "flex-1 h-[calc(100%-1px)] flex items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-xs sm:text-sm font-medium whitespace-nowrap transition-all duration-200 " + (tab === 'search' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-900 hover:bg-blue-50 active:bg-blue-100');
+    document.getElementById('tab-btn-track').className = "flex-1 h-[calc(100%-1px)] flex items-center justify-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-xs sm:text-sm font-medium whitespace-nowrap transition-all duration-200 " + (tab === 'track' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-900 hover:bg-blue-50 active:bg-blue-100');
+    
+    document.getElementById('tab-content-search').className = (tab === 'search' ? 'space-y-4' : 'hidden');
+    document.getElementById('tab-content-track').className = (tab === 'track' ? 'space-y-4' : 'hidden');
+}
+
+// Clock updates
+function updateClock() {
+    var now = new Date();
+    var timeString = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('current-clock').textContent = timeString;
+}
+updateClock();
+setInterval(updateClock, 60000);
+
+// Close dropdowns
+window.addEventListener('click', function(e) {
+    if (document.getElementById('lang-dropdown') && !document.getElementById('lang-dropdown').contains(e.target)) {
+        document.getElementById('lang-dropdown-menu').classList.add('hidden');
+    }
+});
+
+// Autocomplete logic helper
+function setupAutocomplete(inputId, valueId, suggestId, type, syncInputId) {
+    var input = document.getElementById(inputId);
+    var valueField = document.getElementById(valueId);
+    var suggest = document.getElementById(suggestId);
+    var timeout = null;
+
+    var svgPin = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4 text-blue-600 flex-shrink-0"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>`;
+    var svgTrain = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4 text-blue-600 flex-shrink-0"><rect width="16" height="16" x="4" y="3" rx="2" /><path d="M4 11h16" /><path d="M12 3v8" /><path d="m8 19-2 3" /><path d="m18 22-2-3" /><path d="M8 15h.01" /><path d="M16 15h.01" /></svg>`;
+
+    function showRecentSearchesInSuggest() {
+        if (type !== 'train') return;
+        var history = [];
+        try {
+            var historyStr = localStorage.getItem("trainSearchHistory");
+            if (historyStr) history = JSON.parse(historyStr);
+        } catch(e) {}
+        
+        if (history.length > 0) {
+            suggest.innerHTML = '<div class="px-3 py-2 text-xs font-medium text-gray-500 border-b border-gray-100">Recent Searches</div>';
+            suggest.classList.remove('hidden');
+            
+            history.slice(0, 5).forEach(function(item) {
+                var row = document.createElement('div');
+                row.className = "flex items-center gap-3 py-3 px-3 cursor-pointer hover:bg-gray-50 border-b border-gray-100 last:border-b-0";
+                row.addEventListener('click', function() {
+                    input.value = item.trainName;
+                    valueField.value = item.trainNumber;
+                    suggest.classList.add('hidden');
+                    updateClearButton(inputId);
+                    saveToHistoryAndRedirect(item.trainNumber, item.trainName);
+                });
+                row.innerHTML = `
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4 text-gray-400 flex-shrink-0"><rect width="16" height="16" x="4" y="3" rx="2" /><path d="M4 11h16" /><path d="M12 3v8" /><path d="m8 19-2 3" /><path d="m18 22-2-3" /><path d="M8 15h.01" /><path d="M16 15h.01" /></svg>
+                    <div class="flex flex-col gap-0.5 min-w-0 flex-1">
+                      <div class="font-semibold text-sm text-gray-900 truncate">${item.trainName}</div>
+                      <div class="text-xs text-gray-500 truncate">${item.trainNumber}</div>
+                    </div>
+                `;
+                suggest.appendChild(row);
+            });
+        } else {
+            suggest.classList.add('hidden');
+        }
+    }
+
+    input.addEventListener('focus', function() {
+        if (input.value.trim().length === 0) {
+            showRecentSearchesInSuggest();
+        }
+    });
+
+    input.addEventListener('input', function() {
+        var query = input.value.trim();
+        clearTimeout(timeout);
+        
+        if (syncInputId) {
+            document.getElementById(syncInputId).value = input.value;
+        }
+        
+        updateClearButton(inputId);
+        if (syncInputId) {
+            updateClearButton(syncInputId);
+        }
+        
+        if (query.length < 1) {
+            suggest.classList.add('hidden');
+            suggest.innerHTML = '';
+            valueField.value = '';
+            return;
+        }
+
+        timeout = setTimeout(function() {
+            fetch('/api/search.php?q=' + encodeURIComponent(query) + '&type=' + type)
+                .then(res => res.json())
+                .then(res => {
+                    if (res.success && res.data.length > 0) {
+                        suggest.innerHTML = '';
+                        suggest.classList.remove('hidden');
+                        
+                        res.data.forEach(item => {
+                            var row = document.createElement('div');
+                            row.className = "flex items-center gap-3 py-3 px-3 cursor-pointer hover:bg-blue-50 border-b border-gray-100 last:border-b-0";
+                            
+                            var labelText = "";
+                            var hiddenVal = "";
+                            if (type === 'station') {
+                                labelText = item.name + " (" + item.code + ")";
+                                hiddenVal = item.code;
+                            } else {
+                                labelText = item.number + " - " + item.name;
+                                hiddenVal = item.number;
+                            }
+                            
+                            var iconSvg = type === 'station' ? svgPin : svgTrain;
+                            row.innerHTML = `
+                                ${iconSvg}
+                                <div class="flex flex-col gap-0.5 min-w-0 flex-1">
+                                  <div class="font-semibold text-sm text-gray-900 truncate">${type === 'station' ? item.name : item.number}</div>
+                                  <div class="text-xs text-gray-500 truncate">${type === 'station' ? item.code : item.name}</div>
+                                </div>
+                            `;
+                            
+                            row.addEventListener('click', function() {
+                                input.value = labelText;
+                                if (syncInputId) {
+                                    document.getElementById(syncInputId).value = labelText;
+                                }
+                                valueField.value = hiddenVal;
+                                suggest.classList.add('hidden');
+                                suggest.innerHTML = '';
+                                updateClearButton(inputId);
+                                if (syncInputId) {
+                                    updateClearButton(syncInputId);
+                                }
+                            });
+                            
+                            suggest.appendChild(row);
+                        });
+                    } else {
+                        suggest.classList.add('hidden');
+                        suggest.innerHTML = '';
+                    }
+                });
+        }, 300);
+    });
+
+    // Close suggestions on outside click
+    window.addEventListener('click', function(e) {
+        if (!input.contains(e.target) && !suggest.contains(e.target)) {
+            suggest.classList.add('hidden');
+        }
+    });
+}
+
+// Swap Stations
+function swapStations() {
+    var fromInput = document.getElementById('search-from-input');
+    var fromInputMob = document.getElementById('search-from-input-mob');
+    var fromVal = document.getElementById('search-from-val');
+    var toInput = document.getElementById('search-to-input');
+    var toInputMob = document.getElementById('search-to-input-mob');
+    var toVal = document.getElementById('search-to-val');
+    
+    var tempInput = fromInput.value;
+    var tempVal = fromVal.value;
+    
+    fromInput.value = toInput.value;
+    fromInputMob.value = toInput.value;
+    fromVal.value = toVal.value;
+    
+    toInput.value = tempInput;
+    toInputMob.value = tempInput;
+    toVal.value = tempVal;
+
+    updateClearButton('search-from-input');
+    updateClearButton('search-from-input-mob');
+    updateClearButton('search-to-input');
+    updateClearButton('search-to-input-mob');
+}
+
+function slugify(text) {
+    return (text || '').toLowerCase().replace(/[^\w\s-]/g, '').replace(/[\s_-]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+// Execute searches
+function executeSearch() {
+    var from = document.getElementById('search-from-val').value;
+    var to = document.getElementById('search-to-val').value;
+    var errorDiv = document.getElementById('search-error-msg');
+    if (!from || !to) {
+        errorDiv.textContent = "Please select both stations";
+        errorDiv.classList.remove('hidden');
+        setTimeout(function() { errorDiv.classList.add('hidden'); }, 3000);
+        return;
+    }
+    window.location.href = "/trains/" + encodeURIComponent(from) + "-to-" + encodeURIComponent(to);
+}
+
+function executeTracking() {
+    var train = document.getElementById('track-train-val').value;
+    var errorDiv = document.getElementById('track-error-msg');
+    var rawInput = document.getElementById('track-train-input').value.trim();
+    if (!train) {
+        // Attempt parsing numbers from text
+        var match = rawInput.match(/\d{4,6}/);
+        if (match) {
+            train = match[0];
+        }
+    }
+    if (!train) {
+        errorDiv.textContent = "Please enter a valid train number";
+        errorDiv.classList.remove('hidden');
+        setTimeout(function() { errorDiv.classList.add('hidden'); }, 3000);
+        return;
+    }
+    saveToHistoryAndRedirect(train, rawInput || ("Train " + train));
+}
+
+// Clear input field helper
+function clearInputField(inputId, valueId, syncInputId, clearBtnId, syncClearBtnId) {
+    document.getElementById(inputId).value = '';
+    if (syncInputId) document.getElementById(syncInputId).value = '';
+    if (valueId) document.getElementById(valueId).value = '';
+    
+    document.getElementById(clearBtnId).classList.add('hidden');
+    if (syncClearBtnId) document.getElementById(syncClearBtnId).classList.add('hidden');
+    
+    document.getElementById(inputId).focus();
+}
+
+// Update clear button visibility
+function updateClearButton(inputId) {
+    var input = document.getElementById(inputId);
+    var clearBtn = document.getElementById(inputId + '-clear');
+    if (clearBtn) {
+        if (input.value.trim().length > 0) {
+            clearBtn.classList.remove('hidden');
+        } else {
+            clearBtn.classList.add('hidden');
+        }
+    }
+}
+
+// Save to history and redirect
+function saveToHistoryAndRedirect(trainNo, trainName) {
+    try {
+        var history = [];
+        var historyStr = localStorage.getItem("trainSearchHistory");
+        if (historyStr) history = JSON.parse(historyStr);
+        
+        var newEntry = {
+            trainNumber: trainNo,
+            trainName: trainName,
+            searchedAt: Date.now()
+        };
+        
+        var filteredHistory = history.filter(function(item) {
+            return item.trainNumber !== trainNo;
+        });
+        
+        var updatedHistory = [newEntry].concat(filteredHistory).slice(0, 10);
+        localStorage.setItem("trainSearchHistory", JSON.stringify(updatedHistory));
+    } catch(e) {}
+    
+    var slug = slugify(trainName);
+    var url = "/status/" + encodeURIComponent(trainNo) + (slug ? "-" + slug : "");
+    window.location.href = url;
+}
+
+// Clear search history
+function clearSearchHistory() {
+    try {
+        localStorage.removeItem("trainSearchHistory");
+    } catch(e) {}
+    renderRecentSearches();
+}
+
+// Render recent searches on homepage
+function renderRecentSearches() {
+    var isSearchView = false;
+    if (isSearchView) {
+        if (document.getElementById('recent-searches-box')) {
+            document.getElementById('recent-searches-box').classList.add('hidden');
+        }
+        return;
+    }
+    var history = [];
+    try {
+        var historyStr = localStorage.getItem("trainSearchHistory");
+        if (historyStr) history = JSON.parse(historyStr);
+    } catch(e) {}
+    
+    var box = document.getElementById('recent-searches-box');
+    var list = document.getElementById('recent-searches-list');
+    
+    if (box && list) {
+        if (history.length > 0) {
+            list.innerHTML = '';
+            history.slice(0, 5).forEach(function(item) {
+                var row = document.createElement('div');
+                row.className = "flex items-center justify-between p-2 rounded hover:bg-gray-50 active:bg-gray-100 active:scale-[0.98] cursor-pointer transition-all duration-200 touch-manipulation";
+                row.addEventListener('click', function() {
+                    saveToHistoryAndRedirect(item.trainNumber, item.trainName);
+                });
+                row.innerHTML = `
+                    <div class="flex items-center gap-2 flex-1 min-w-0">
+                      <div class="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded text-xs font-bold shrink-0">
+                        ${item.trainNumber}
+                      </div>
+                      <div class="min-w-0 flex-1">
+                        <p class="text-xs font-medium text-gray-900 truncate">
+                          ${item.trainName}
+                        </p>
+                      </div>
+                    </div>
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 text-gray-400"><polygon points="3 11 22 2 13 21 11 13 3 11" /></svg>
+                `;
+                list.appendChild(row);
+            });
+            box.classList.remove('hidden');
+        } else {
+            box.classList.add('hidden');
+        }
+    }
+}
+
+// Initializations
+setupAutocomplete('search-from-input', 'search-from-val', 'search-from-suggest', 'station', 'search-from-input-mob');
+setupAutocomplete('search-from-input-mob', 'search-from-val', 'search-from-suggest-mob', 'station', 'search-from-input');
+setupAutocomplete('search-to-input', 'search-to-val', 'search-to-suggest', 'station', 'search-to-input-mob');
+setupAutocomplete('search-to-input-mob', 'search-to-val', 'search-to-suggest-mob', 'station', 'search-to-input');
+setupAutocomplete('track-train-input', 'track-train-val', 'track-train-suggest', 'train');
+
+// Initial clear button states
+updateClearButton('search-from-input');
+updateClearButton('search-from-input-mob');
+updateClearButton('search-to-input');
+updateClearButton('search-to-input-mob');
+updateClearButton('track-train-input');
+
+// Render history
+renderRecentSearches();
+
+// Auto-scroll to train icon
+(function() {
+    var trainIcon = document.getElementById('train-icon');
+    if (trainIcon) {
+        setTimeout(function() {
+            trainIcon.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 300);
+    }
+})();
